@@ -6,18 +6,14 @@ import matplotlib.pyplot as plt
 # SINGLE PARENT FINANCIAL MODEL
 # 2026/27 — GREATER LONDON
 #
-# POST-BIRTH MODEL ONLY
-#
-# Notes:
-# - No pregnancy / pre-birth scenario.
-# - No claimant-age selector.
-# - No child-age selector.
-# - Child Benefit and UC child element are modelled post-birth.
-# - "Other genuinely UC-disregarded cash" is added to household
-#   disposable income but is NOT treated as taxable earnings.
-# - The graph contains:
-#       1. Fixed comparison lines with £0 other cash
-#       2. A selected-scenario line using the selected other cash
+# IMPORTANT:
+# - Post-birth model only.
+# - No pregnancy / before-birth scenario.
+# - No age input for mother or child.
+# - NO Minimum Income Floor calculation.
+# - MIF is mentioned ONLY in the Information section.
+# - "Other genuinely UC-disregarded cash" is included in
+#   household income but is not taxed or treated as UC earnings.
 # ============================================================
 
 st.set_page_config(
@@ -32,6 +28,7 @@ st.set_page_config(
 
 PERSONAL_ALLOWANCE = 12_570
 BASIC_RATE_BAND = 37_700
+HIGHER_RATE_THRESHOLD = 50_270
 ADDITIONAL_RATE_THRESHOLD = 125_140
 
 BASIC_RATE = 0.20
@@ -48,8 +45,7 @@ SE_CLASS4_UPPER_LIMIT = 50_270
 SE_CLASS4_MAIN_RATE = 0.06
 SE_CLASS4_UPPER_RATE = 0.02
 
-# Universal Credit
-UC_STANDARD_ALLOWANCE_25_PLUS = 424.90
+UC_STANDARD_ALLOWANCE = 424.90
 UC_CHILD_ELEMENT = 303.94
 UC_TAPER = 0.55
 
@@ -60,88 +56,81 @@ UC_CAPITAL_DISREGARD = 6_000
 UC_CAPITAL_LIMIT = 16_000
 UC_TARIFF_RATE = 4.35
 
-# Benefit cap — Greater London
 BENEFIT_CAP_GREATER_LONDON = 2_110.25
 BENEFIT_CAP_EARNINGS_THRESHOLD = 881.00
 
-# Child Benefit
 CHILD_BENEFIT_WEEKLY = 27.05
 CHILD_BENEFIT_ANNUAL = CHILD_BENEFIT_WEEKLY * 52
-CHILD_BENEFIT_MONTHLY = CHILD_BENEFIT_ANNUAL / 12
 
 CHILD_BENEFIT_HIC_START = 60_000
 CHILD_BENEFIT_HIC_FULL = 80_000
 
-# Central London LHA scenario rates
+# These are the Central London scenario LHA rates used by the model.
 LHA_1_BED_WEEKLY = 331.39
 LHA_2_BED_WEEKLY = 412.86
 
 LHA_1_BED = LHA_1_BED_WEEKLY * 52 / 12
 LHA_2_BED = LHA_2_BED_WEEKLY * 52 / 12
 
-# CMS
+# This is a modelling assumption, not a statutory CMS minimum.
 MINIMUM_SUPPORT = 400.00
 
-# MIF
 NATIONAL_LIVING_WAGE = 12.71
-MIF_HOURS_3_TO_12 = 30
-MIF_HOURS_13_PLUS = 35
+
+# UC childcare rates for information only.
+UC_CHILDCARE_PROPORTION = 0.85
+UC_CHILDCARE_MAX_1_CHILD = 1_071.09
+UC_CHILDCARE_MAX_2_PLUS = 1_836.16
 
 
 # ============================================================
 # 2. DISPLAY HELPERS
 # ============================================================
 
-def money(value):
-    return f"£{value:,.0f}"
+def money(x):
+    return f"£{x:,.0f}"
 
 
-def money2(value):
-    return f"£{value:,.2f}"
+def money2(x):
+    return f"£{x:,.2f}"
 
 
 # ============================================================
-# 3. TAX
+# 3. INCOME TAX
 # ============================================================
 
 def calculate_income_tax(gross):
-    gross = max(0.0, float(gross))
+    gross = max(0, gross)
 
     if gross <= 100_000:
         allowance = PERSONAL_ALLOWANCE
     else:
         allowance_reduction = (gross - 100_000) / 2
         allowance = max(
-            0.0,
-            PERSONAL_ALLOWANCE - allowance_reduction,
+            0,
+            PERSONAL_ALLOWANCE - allowance_reduction
         )
 
-    taxable = max(0.0, gross - allowance)
+    taxable = max(0, gross - allowance)
 
-    basic_taxable = min(
-        taxable,
-        BASIC_RATE_BAND,
-    )
-
+    basic_taxable = min(taxable, BASIC_RATE_BAND)
     basic_tax = basic_taxable * BASIC_RATE
 
+    higher_band_limit = max(
+        0,
+        ADDITIONAL_RATE_THRESHOLD - allowance
+    )
+
     higher_taxable = max(
-        0.0,
-        min(
-            taxable,
-            ADDITIONAL_RATE_THRESHOLD - allowance,
-        ) - BASIC_RATE_BAND,
+        0,
+        min(taxable, higher_band_limit) - BASIC_RATE_BAND
     )
 
     higher_tax = higher_taxable * HIGHER_RATE
 
     additional_taxable = max(
-        0.0,
-        taxable
-        - max(
-            0.0,
-            ADDITIONAL_RATE_THRESHOLD - allowance,
-        ),
+        0,
+        taxable - higher_band_limit
     )
 
     additional_tax = additional_taxable * ADDITIONAL_RATE
@@ -149,45 +138,34 @@ def calculate_income_tax(gross):
     return {
         "allowance": allowance,
         "taxable": taxable,
-        "basic_tax": basic_tax,
-        "higher_tax": higher_tax,
-        "additional_tax": additional_tax,
-        "total": (
-            basic_tax
-            + higher_tax
-            + additional_tax
-        ),
+        "total": basic_tax + higher_tax + additional_tax,
     }
 
 
 # ============================================================
-# 4. EMPLOYEE NI
+# 4. EMPLOYEE NATIONAL INSURANCE
 # ============================================================
 
 def calculate_employee_ni(gross):
-    gross = max(0.0, float(gross))
+    gross = max(0, gross)
 
     main_band = min(
-        max(
-            0.0,
-            gross - EMPLOYEE_NI_PRIMARY_THRESHOLD,
-        ),
-        EMPLOYEE_NI_UPPER_LIMIT
-        - EMPLOYEE_NI_PRIMARY_THRESHOLD,
+        max(0, gross - EMPLOYEE_NI_PRIMARY_THRESHOLD),
+        EMPLOYEE_NI_UPPER_LIMIT - EMPLOYEE_NI_PRIMARY_THRESHOLD,
     )
 
     upper_band = max(
-        0.0,
-        gross - EMPLOYEE_NI_UPPER_LIMIT,
+        0,
+        gross - EMPLOYEE_NI_UPPER_LIMIT
     )
 
     main_ni = main_band * EMPLOYEE_NI_MAIN_RATE
     upper_ni = upper_band * EMPLOYEE_NI_UPPER_RATE
 
     return {
+        "total": main_ni + upper_ni,
         "main": main_ni,
         "upper": upper_ni,
-        "total": main_ni + upper_ni,
     }
 
 
@@ -196,29 +174,25 @@ def calculate_employee_ni(gross):
 # ============================================================
 
 def calculate_self_employed_ni(profit):
-    profit = max(0.0, float(profit))
+    profit = max(0, profit)
 
     main_band = min(
-        max(
-            0.0,
-            profit - SE_CLASS4_LOWER_LIMIT,
-        ),
-        SE_CLASS4_UPPER_LIMIT
-        - SE_CLASS4_LOWER_LIMIT,
+        max(0, profit - SE_CLASS4_LOWER_LIMIT),
+        SE_CLASS4_UPPER_LIMIT - SE_CLASS4_LOWER_LIMIT,
     )
 
     upper_band = max(
-        0.0,
-        profit - SE_CLASS4_UPPER_LIMIT,
+        0,
+        profit - SE_CLASS4_UPPER_LIMIT
     )
 
     main_ni = main_band * SE_CLASS4_MAIN_RATE
     upper_ni = upper_band * SE_CLASS4_UPPER_RATE
 
     return {
+        "total": main_ni + upper_ni,
         "main": main_ni,
         "upper": upper_ni,
-        "total": main_ni + upper_ni,
     }
 
 
@@ -227,10 +201,7 @@ def calculate_self_employed_ni(profit):
 # ============================================================
 
 def calculate_employed_income(monthly_gross):
-    annual_gross = max(
-        0.0,
-        monthly_gross * 12,
-    )
+    annual_gross = monthly_gross * 12
 
     tax = calculate_income_tax(annual_gross)
     ni = calculate_employee_ni(annual_gross)
@@ -259,21 +230,14 @@ def calculate_employed_income(monthly_gross):
 
 def calculate_self_employed_income(
     monthly_turnover,
-    monthly_expenses,
+    monthly_expenses
 ):
-    annual_turnover = max(
-        0.0,
-        monthly_turnover * 12,
-    )
-
-    annual_expenses = max(
-        0.0,
-        monthly_expenses * 12,
-    )
+    annual_turnover = monthly_turnover * 12
+    annual_expenses = monthly_expenses * 12
 
     annual_profit = max(
-        0.0,
-        annual_turnover - annual_expenses,
+        0,
+        annual_turnover - annual_expenses
     )
 
     tax = calculate_income_tax(annual_profit)
@@ -301,65 +265,7 @@ def calculate_self_employed_income(
 
 
 # ============================================================
-# 8. MIF
-#
-# IMPORTANT:
-#
-# The model does NOT ask for the child's age.
-#
-# For information:
-# - lead carer with youngest child under 1:
-#       no work-related requirements
-# - youngest child aged 1:
-#       work-focused interview only
-# - youngest child aged 2:
-#       work preparation
-# - youngest child aged 3–12:
-#       all work-related requirements;
-#       expected hours generally 30/week
-# - youngest child aged 13+:
-#       all work-related requirements;
-#       expected hours generally 35/week
-#
-# Therefore MIF can become relevant for a self-employed
-# claimant once the youngest child reaches the relevant
-# age and the claimant is subject to all work-related
-# requirements.
-#
-# This model deliberately does NOT use child age as an
-# input, so the core financial scenario remains post-birth
-# without an age selector.
-# ============================================================
-
-def calculate_mif(hours_per_week):
-    gross_annual = (
-        NATIONAL_LIVING_WAGE
-        * hours_per_week
-        * 52
-    )
-
-    gross_monthly = gross_annual / 12
-
-    tax = calculate_income_tax(gross_annual)
-    ni = calculate_employee_ni(gross_annual)
-
-    net_annual = (
-        gross_annual
-        - tax["total"]
-        - ni["total"]
-    )
-
-    return {
-        "hours_per_week": hours_per_week,
-        "gross_annual": gross_annual,
-        "gross_monthly": gross_monthly,
-        "net_annual": net_annual,
-        "net_monthly": net_annual / 12,
-    }
-
-
-# ============================================================
-# 9. CHILD BENEFIT
+# 8. CHILD BENEFIT
 # ============================================================
 
 def calculate_child_benefit(adjusted_net_income):
@@ -370,21 +276,14 @@ def calculate_child_benefit(adjusted_net_income):
         charge = CHILD_BENEFIT_ANNUAL
 
     else:
-        excess = (
-            adjusted_net_income
-            - CHILD_BENEFIT_HIC_START
-        )
+        excess = adjusted_net_income - CHILD_BENEFIT_HIC_START
 
         charge = (
             CHILD_BENEFIT_ANNUAL
-            * excess
-            / 20_000
+            * (excess / 20_000)
         )
 
-    net_annual = (
-        CHILD_BENEFIT_ANNUAL
-        - charge
-    )
+    net_annual = CHILD_BENEFIT_ANNUAL - charge
 
     return {
         "gross_annual": CHILD_BENEFIT_ANNUAL,
@@ -395,16 +294,16 @@ def calculate_child_benefit(adjusted_net_income):
 
 
 # ============================================================
-# 10. CMS
+# 9. CMS / CHILD MAINTENANCE
 # ============================================================
 
 def calculate_cms(
     father_gross_annual,
-    shared_care_nights=0,
+    shared_care_nights=0
 ):
     weekly_income = min(
-        max(0.0, father_gross_annual) / 52,
-        3_000,
+        max(0, father_gross_annual) / 52,
+        3_000
     )
 
     if weekly_income < 7:
@@ -417,7 +316,7 @@ def calculate_cms(
 
     elif weekly_income < 200:
         weekly_cms = (
-            7.0
+            7
             + 0.17 * (weekly_income - 100)
         )
         rate = "Reduced rate"
@@ -433,12 +332,18 @@ def calculate_cms(
         )
         rate = "Basic Plus"
 
-    # Flat rate + 52 nights or more = nil liability
+    # Shared-care reduction.
+    #
+    # For the flat rate, 52+ nights results in a nil liability.
     if rate == "Flat rate":
         if shared_care_nights >= 52:
             weekly_cms = 0.0
 
-    else:
+    elif rate in (
+        "Reduced rate",
+        "Basic rate",
+        "Basic Plus",
+    ):
         if 52 <= shared_care_nights <= 103:
             weekly_cms *= 6 / 7
 
@@ -450,17 +355,16 @@ def calculate_cms(
 
         elif shared_care_nights >= 175:
             weekly_cms = max(
-                0.0,
-                weekly_cms * 0.5 - 7,
+                0,
+                weekly_cms * 0.5 - 7
             )
 
-    monthly_cms = (
-        weekly_cms * 52 / 12
-    )
+    monthly_cms = weekly_cms * 52 / 12
 
+    # This £400 figure is explicitly a modelling assumption.
     support = max(
         MINIMUM_SUPPORT,
-        monthly_cms,
+        monthly_cms
     )
 
     return {
@@ -473,7 +377,7 @@ def calculate_cms(
 
 
 # ============================================================
-# 11. LHA
+# 10. LHA
 # ============================================================
 
 def get_lha(bedrooms):
@@ -484,14 +388,11 @@ def get_lha(bedrooms):
 
 
 # ============================================================
-# 12. UC CAPITAL
+# 11. UC CAPITAL TARIFF
 # ============================================================
 
 def calculate_capital_tariff(savings):
-    savings = max(
-        0.0,
-        float(savings),
-    )
+    savings = max(0, savings)
 
     if savings <= UC_CAPITAL_DISREGARD:
         return 0.0
@@ -499,10 +400,7 @@ def calculate_capital_tariff(savings):
     if savings > UC_CAPITAL_LIMIT:
         return None
 
-    excess = (
-        savings
-        - UC_CAPITAL_DISREGARD
-    )
+    excess = savings - UC_CAPITAL_DISREGARD
 
     units = np.ceil(
         excess / 250
@@ -512,7 +410,9 @@ def calculate_capital_tariff(savings):
 
 
 # ============================================================
-# 13. UNIVERSAL CREDIT
+# 12. UNIVERSAL CREDIT
+#
+# No MIF is used here.
 # ============================================================
 
 def calculate_uc(
@@ -520,8 +420,6 @@ def calculate_uc(
     rent,
     bedrooms,
     savings,
-    apply_mif=False,
-    mif_net_monthly=0.0,
 ):
     capital_tariff = calculate_capital_tariff(
         savings
@@ -537,30 +435,20 @@ def calculate_uc(
             "earnings_deduction": 0.0,
             "capital_tariff": 0.0,
             "uc_before_cap": 0.0,
-            "mif": 0.0,
         }
 
     lha = get_lha(bedrooms)
 
     housing_element = min(
-        max(0.0, rent),
-        lha,
+        rent,
+        lha
     )
 
-    # Post-birth: claimant + one child
     maximum_uc = (
-        UC_STANDARD_ALLOWANCE_25_PLUS
+        UC_STANDARD_ALLOWANCE
         + UC_CHILD_ELEMENT
         + housing_element
     )
-
-    if apply_mif:
-        earnings_used = max(
-            net_earnings,
-            mif_net_monthly,
-        )
-    else:
-        earnings_used = net_earnings
 
     work_allowance = (
         UC_WORK_ALLOWANCE_HOUSING
@@ -569,8 +457,8 @@ def calculate_uc(
     )
 
     earnings_above_allowance = max(
-        0.0,
-        earnings_used - work_allowance,
+        0,
+        net_earnings - work_allowance
     )
 
     earnings_deduction = (
@@ -579,10 +467,10 @@ def calculate_uc(
     )
 
     uc_before_cap = max(
-        0.0,
+        0,
         maximum_uc
         - earnings_deduction
-        - capital_tariff,
+        - capital_tariff
     )
 
     return {
@@ -590,20 +478,15 @@ def calculate_uc(
         "maximum_uc": maximum_uc,
         "housing_element": housing_element,
         "work_allowance": work_allowance,
-        "earnings_used": earnings_used,
+        "earnings_used": net_earnings,
         "earnings_deduction": earnings_deduction,
         "capital_tariff": capital_tariff,
         "uc_before_cap": uc_before_cap,
-        "mif": (
-            mif_net_monthly
-            if apply_mif
-            else 0.0
-        ),
     }
 
 
 # ============================================================
-# 14. HOUSEHOLD CALCULATION
+# 13. HOUSEHOLD CALCULATION
 # ============================================================
 
 def calculate_household(
@@ -623,11 +506,9 @@ def calculate_household(
     food,
     baby_costs,
     transport,
-    mif_applies=False,
-    mif_hours=30,
 ):
     # --------------------------------------------------------
-    # Mother's work income
+    # Her earned income
     # --------------------------------------------------------
 
     if employment_type == "employed":
@@ -636,15 +517,11 @@ def calculate_household(
             mother_income
         )
 
-        net_work_income = work[
-            "monthly_net"
-        ]
+        net_work_income = work["monthly_net"]
 
-        uc_earnings = net_work_income
-
-        mif = None
-
-        actual_mif_applies = False
+        # UC earnings are based on earned income,
+        # not on the separate genuinely-disregarded cash input.
+        uc_earnings = work["monthly_net"]
 
     else:
 
@@ -653,33 +530,10 @@ def calculate_household(
             business_expenses,
         )
 
-        net_work_income = work[
-            "monthly_net"
-        ]
+        net_work_income = work["monthly_net"]
 
-        uc_earnings = net_work_income
-
-        mif = calculate_mif(
-            mif_hours
-        )
-
-        # MIF only applies when:
-        # - self-employed
-        # - gainfully self-employed
-        # - not in start-up period
-        # - user has explicitly selected that the
-        #   MIF should apply
-        actual_mif_applies = (
-            gainfully_self_employed
-            and not startup_period
-            and mif_applies
-        )
-
-    mif_amount = (
-        mif["net_monthly"]
-        if actual_mif_applies
-        else 0.0
-    )
+        # No MIF is applied.
+        uc_earnings = work["monthly_net"]
 
     # --------------------------------------------------------
     # CMS
@@ -693,7 +547,7 @@ def calculate_household(
     support = cms["support"]
 
     # --------------------------------------------------------
-    # UC
+    # Universal Credit
     # --------------------------------------------------------
 
     uc = calculate_uc(
@@ -701,25 +555,22 @@ def calculate_household(
         rent=rent,
         bedrooms=bedrooms,
         savings=savings,
-        apply_mif=actual_mif_applies,
-        mif_net_monthly=mif_amount,
     )
 
     # --------------------------------------------------------
     # Child Benefit
+    #
+    # For the model, the income input is used as the ANI proxy.
+    # This is explicitly described in the information section.
     # --------------------------------------------------------
 
     if employment_type == "employed":
-        adjusted_net_income = work[
-            "annual_gross"
-        ]
+        cb_income = work["annual_gross"]
     else:
-        adjusted_net_income = work[
-            "annual_profit"
-        ]
+        cb_income = work["annual_profit"]
 
     child_benefit = calculate_child_benefit(
-        adjusted_net_income
+        cb_income
     )
 
     child_benefit_monthly = (
@@ -747,19 +598,18 @@ def calculate_household(
     if benefit_cap_applies:
 
         benefit_cap_reduction = max(
-            0.0,
+            0,
             benefits_before_cap
-            - BENEFIT_CAP_GREATER_LONDON,
+            - BENEFIT_CAP_GREATER_LONDON
         )
 
     else:
-
         benefit_cap_reduction = 0.0
 
     actual_uc = max(
-        0.0,
+        0,
         uc["uc_before_cap"]
-        - benefit_cap_reduction,
+        - benefit_cap_reduction
     )
 
     total_benefits = (
@@ -769,33 +619,37 @@ def calculate_household(
 
     # --------------------------------------------------------
     # IMPORTANT:
-    #
     # Other genuinely UC-disregarded cash:
     #
-    # - IS added to household income
-    # - IS NOT taxed
-    # - IS NOT included in mother's employment/self-employment
-    #   income
-    # - DOES NOT alter the UC earnings calculation
+    # - DOES form part of her available household income.
+    # - IS NOT taxed.
+    # - IS NOT included in UC earnings.
+    # - IS NOT included in the Benefit Cap earnings test.
     # --------------------------------------------------------
 
     total_income = (
         net_work_income
+        + other_disregarded_cash
         + total_benefits
         + support
-        + other_disregarded_cash
     )
 
     # --------------------------------------------------------
-    # Costs
+    # Housing
     # --------------------------------------------------------
 
-    lha = get_lha(bedrooms)
+    lha = get_lha(
+        bedrooms
+    )
 
     rent_above_lha = max(
-        0.0,
-        rent - lha,
+        0,
+        rent - lha
     )
+
+    # --------------------------------------------------------
+    # Household costs
+    # --------------------------------------------------------
 
     household_costs = (
         council_tax
@@ -817,34 +671,44 @@ def calculate_household(
 
     return {
         "work": work,
+
         "net_work_income": net_work_income,
         "uc_earnings": uc_earnings,
-        "mif": mif,
-        "mif_applies": actual_mif_applies,
+
         "cms": cms,
         "support": support,
+
         "uc": uc,
+
         "child_benefit": child_benefit,
         "child_benefit_monthly": child_benefit_monthly,
+
         "total_benefits": total_benefits,
+
         "cap_test_earnings": cap_test_earnings,
         "cap_exempt": cap_exempt,
         "benefit_cap_applies": benefit_cap_applies,
+
         "benefits_before_cap": benefits_before_cap,
         "benefit_cap_reduction": benefit_cap_reduction,
+
         "actual_uc": actual_uc,
+
         "lha": lha,
         "rent_above_lha": rent_above_lha,
+
+        "other_disregarded_cash": other_disregarded_cash,
+
         "household_costs": household_costs,
         "total_outgoings": total_outgoings,
+
         "total_income": total_income,
-        "other_disregarded_cash": other_disregarded_cash,
         "disposable": disposable,
     }
 
 
 # ============================================================
-# 15. UI — SIDEBAR
+# UI
 # ============================================================
 
 st.title(
@@ -856,9 +720,14 @@ st.caption(
 )
 
 st.info(
-    "This is a planning model, not an official DWP, HMRC "
-    "or Child Maintenance Service calculation."
+    "This is a planning model, not an official DWP, HMRC or "
+    "Child Maintenance Service calculation."
 )
+
+
+# ============================================================
+# SIDEBAR
+# ============================================================
 
 with st.sidebar:
 
@@ -868,25 +737,16 @@ with st.sidebar:
         "Property size being modelled",
         [1, 2],
         index=1,
-        format_func=lambda x: (
-            f"{x} bedroom"
-            if x == 1
-            else f"{x} bedrooms"
-        ),
+        format_func=lambda x: f"{x} bedroom",
     )
 
     employment_type = st.radio(
         "Work status",
-        [
-            "Employed",
-            "Self-employed",
-        ],
+        ["Employed", "Self-employed"],
         horizontal=True,
     )
 
-    st.header(
-        "Her circumstances"
-    )
+    st.header("Her circumstances")
 
     mother_income = st.slider(
         "Her monthly income (pre-tax)",
@@ -906,66 +766,25 @@ with st.sidebar:
             step=25,
         )
 
+        # These are retained as descriptive inputs for the
+        # self-employment scenario but DO NOT activate an MIF.
         startup_period = st.radio(
             "12-month self-employed start-up period",
-            [
-                "No",
-                "Yes",
-            ],
+            ["No", "Yes"],
             horizontal=True,
         ) == "Yes"
 
         gainfully_self_employed = st.radio(
             "Gainfully self-employed",
-            [
-                "No",
-                "Yes",
-            ],
+            ["No", "Yes"],
             horizontal=True,
         ) == "Yes"
-
-        mif_applies = st.radio(
-            "Apply Minimum Income Floor",
-            [
-                "No",
-                "Yes",
-            ],
-            horizontal=True,
-            help=(
-                "Relevant only where the claimant is gainfully "
-                "self-employed, is outside the start-up period, "
-                "and is subject to all work-related requirements."
-            ),
-        ) == "Yes"
-
-        mif_hours_option = st.radio(
-            "MIF expected hours",
-            [
-                "30 hours",
-                "35 hours",
-            ],
-            horizontal=True,
-            help=(
-                "30 hours generally corresponds to a lead carer "
-                "whose youngest child is aged 3–12. "
-                "35 hours generally corresponds to a lead carer "
-                "whose youngest child is 13+."
-            ),
-        )
-
-        mif_hours = (
-            MIF_HOURS_30
-            if mif_hours_option == "30 hours"
-            else MIF_HOURS_35
-        )
 
     else:
 
-        business_expenses = 0.0
+        business_expenses = 0
         startup_period = False
         gainfully_self_employed = False
-        mif_applies = False
-        mif_hours = 30
 
     savings = st.slider(
         "Her savings",
@@ -982,15 +801,14 @@ with st.sidebar:
         value=0,
         step=25,
         help=(
-            "This is added to household income and therefore "
-            "increases disposable income, but is not treated "
-            "as taxable earnings or UC earnings."
+            "This is additional household cash which is assumed "
+            "to be genuinely disregarded for UC and not taxable. "
+            "It is nevertheless included in money available to "
+            "the household."
         ),
     )
 
-    st.header(
-        "His circumstances"
-    )
+    st.header("His circumstances")
 
     father_income = st.slider(
         "His gross annual income",
@@ -1014,9 +832,7 @@ with st.sidebar:
 
     shared_care_nights = shared_care[1]
 
-    st.header(
-        "Housing"
-    )
+    st.header("Housing")
 
     rent = st.slider(
         "Monthly rent",
@@ -1026,9 +842,7 @@ with st.sidebar:
         step=25,
     )
 
-    st.header(
-        "Monthly household costs"
-    )
+    st.header("Monthly household costs")
 
     council_tax = st.slider(
         "Council tax",
@@ -1072,12 +886,16 @@ with st.sidebar:
 
 
 # ============================================================
-# 16. CURRENT RESULT
+# MAIN CALCULATION
 # ============================================================
 
 result = calculate_household(
     mother_income=mother_income,
-    employment_type=employment_type.lower(),
+    employment_type=(
+        employment_type
+        .lower()
+        .replace("-", "_")
+    ),
     business_expenses=business_expenses,
     startup_period=startup_period,
     gainfully_self_employed=gainfully_self_employed,
@@ -1092,13 +910,11 @@ result = calculate_household(
     food=food,
     baby_costs=baby_costs,
     transport=transport,
-    mif_applies=mif_applies,
-    mif_hours=mif_hours,
 )
 
 
 # ============================================================
-# 17. TOP SUMMARY
+# TOP SUMMARY
 # ============================================================
 
 st.subheader(
@@ -1109,20 +925,16 @@ cols = st.columns(4)
 
 cols[0].metric(
     "Net work income",
-    money(
-        result["net_work_income"]
-    ),
+    money(result["net_work_income"]),
     help=(
-        "Monthly income after Income Tax "
-        "and applicable National Insurance."
+        "Per month after Income Tax and applicable "
+        "National Insurance."
     ),
 )
 
 cols[1].metric(
     "Total benefits",
-    money(
-        result["total_benefits"]
-    ),
+    money(result["total_benefits"]),
     help=(
         "Universal Credit after any Benefit Cap "
         "reduction plus Child Benefit."
@@ -1131,59 +943,56 @@ cols[1].metric(
 
 cols[2].metric(
     "CMS / support",
-    money(
-        result["support"]
-    ),
+    money(result["support"]),
 )
 
 cols[3].metric(
     "Money left",
-    money(
-        result["disposable"]
-    ),
+    money(result["disposable"]),
 )
+
 
 cols2 = st.columns(4)
 
 cols2[0].metric(
     "Universal Credit",
-    money(
-        result["actual_uc"]
-    ),
+    money(result["actual_uc"])
 )
 
 cols2[1].metric(
     "Child Benefit",
-    money(
-        result["child_benefit_monthly"]
-    ),
+    money(result["child_benefit_monthly"])
 )
 
 cols2[2].metric(
     "Monthly rent",
-    money(rent),
+    money(rent)
 )
 
 cols2[3].metric(
     "Monthly household costs",
-    money(
-        result["household_costs"]
-    ),
+    money(result["household_costs"])
 )
 
 
 # ============================================================
-# 18. TAX / NI
+# WORK INCOME
 # ============================================================
 
 with st.expander(
     "Income tax & National Insurance",
-    expanded=False,
+    expanded=False
 ):
 
     work = result["work"]
 
-    if employment_type == "employed":
+    if employment_type == "Employed":
+
+        annual_net = (
+            work["annual_gross"]
+            - work["annual_tax"]
+            - work["annual_ni"]
+        )
 
         st.write(
             f"Annual gross: "
@@ -1200,18 +1009,18 @@ with st.expander(
             f"**-{money(work['annual_ni'])}**"
         )
 
-        annual_net = (
-            work["annual_gross"]
-            - work["annual_tax"]
-            - work["annual_ni"]
-        )
-
         st.write(
             f"Annual net: "
             f"**{money(annual_net)}**"
         )
 
     else:
+
+        annual_net = (
+            work["annual_profit"]
+            - work["annual_tax"]
+            - work["annual_ni"]
+        )
 
         st.write(
             f"Annual turnover: "
@@ -1238,12 +1047,6 @@ with st.expander(
             f"**-{money(work['annual_ni'])}**"
         )
 
-        annual_net = (
-            work["annual_profit"]
-            - work["annual_tax"]
-            - work["annual_ni"]
-        )
-
         st.write(
             f"Annual net: "
             f"**{money(annual_net)}**"
@@ -1251,7 +1054,7 @@ with st.expander(
 
 
 # ============================================================
-# 19. TOTAL BENEFITS
+# TOTAL BENEFITS
 # ============================================================
 
 st.subheader(
@@ -1262,83 +1065,70 @@ benefit_cols = st.columns(3)
 
 benefit_cols[0].metric(
     "Universal Credit",
-    money(
-        result["actual_uc"]
-    ),
+    money(result["actual_uc"])
 )
 
 benefit_cols[1].metric(
     "Child Benefit",
-    money(
-        result["child_benefit_monthly"]
-    ),
+    money(result["child_benefit_monthly"])
 )
 
 benefit_cols[2].metric(
     "TOTAL BENEFITS",
-    money(
-        result["total_benefits"]
-    ),
+    money(result["total_benefits"])
 )
 
 
 # ============================================================
-# 20. UNIVERSAL CREDIT
+# UNIVERSAL CREDIT
 # ============================================================
 
 with st.expander(
     "Universal Credit",
-    expanded=False,
+    expanded=False
 ):
 
     uc = result["uc"]
 
     st.write(
-        "Standard allowance: "
-        f"**{money(UC_STANDARD_ALLOWANCE_25_PLUS)}**"
+        f"Standard allowance: "
+        f"**{money(UC_STANDARD_ALLOWANCE)}**"
     )
 
     st.write(
-        "Child element: "
+        f"Child element: "
         f"**{money(UC_CHILD_ELEMENT)}**"
     )
 
     st.write(
-        "Housing element: "
+        f"Housing element: "
         f"**{money(uc['housing_element'])}**"
     )
 
     st.write(
-        "Maximum UC before earnings: "
+        f"Maximum UC before earnings: "
         f"**{money(uc['maximum_uc'])}**"
     )
 
     st.write(
-        "Work allowance: "
+        f"Work allowance: "
         f"**{money(uc['work_allowance'])}**"
     )
 
     st.write(
-        "Net earnings used by UC: "
+        f"Net earnings used by UC: "
         f"**{money(uc['earnings_used'])}**"
     )
 
     st.write(
-        "55% earnings deduction: "
+        f"55% earnings deduction: "
         f"**-{money(uc['earnings_deduction'])}**"
     )
 
     st.write(
-        "Capital tariff: "
+        f"Capital tariff: "
         f"**-{money(uc['capital_tariff'])}**"
     )
-
-    if result["mif_applies"]:
-
-        st.write(
-            "MIF net monthly equivalent: "
-            f"**{money(uc['mif'])}**"
-        )
 
     if not uc["eligible"]:
 
@@ -1350,25 +1140,30 @@ with st.expander(
     else:
 
         st.write(
-            "UC before Benefit Cap: "
+            f"UC before Benefit Cap: "
             f"**{money(uc['uc_before_cap'])}**"
         )
 
+    st.caption(
+        "The separate 'Other genuinely UC-disregarded cash' "
+        "input is not included in UC earnings."
+    )
+
 
 # ============================================================
-# 21. BENEFIT CAP
+# BENEFIT CAP
 # ============================================================
 
 with st.expander(
     "Benefit Cap",
-    expanded=False,
+    expanded=False
 ):
 
     if result["cap_exempt"]:
 
         st.success(
-            "The £881 net-earnings test is reached, "
-            "so the model does not apply the Benefit Cap."
+            "The £881 net-earnings test is reached, so "
+            "the model does not apply the Benefit Cap."
         )
 
     else:
@@ -1378,74 +1173,72 @@ with st.expander(
         )
 
     st.write(
-        "Net earnings for £881 test: "
+        f"Net earnings for £881 test: "
         f"**{money(result['cap_test_earnings'])}**"
     )
 
     st.write(
-        "Earnings exemption threshold: "
+        f"Earnings exemption threshold: "
         f"**{money(BENEFIT_CAP_EARNINGS_THRESHOLD)}**"
     )
 
     st.write(
-        "Greater London Benefit Cap: "
+        f"Greater London Benefit Cap: "
         f"**{money(BENEFIT_CAP_GREATER_LONDON)} / month**"
     )
 
     st.write(
-        "UC before cap: "
+        f"UC before cap: "
         f"**{money(result['uc']['uc_before_cap'])}**"
     )
 
     st.write(
-        "Child Benefit: "
+        f"Child Benefit: "
         f"**{money(result['child_benefit_monthly'])}**"
     )
 
     st.write(
-        "UC + Child Benefit before cap: "
+        f"UC + Child Benefit before cap: "
         f"**{money(result['benefits_before_cap'])}**"
     )
 
     st.write(
-        "Benefit Cap reduction: "
+        f"Benefit Cap reduction: "
         f"**-{money(result['benefit_cap_reduction'])}**"
     )
 
     st.caption(
-        "Child Benefit is included when determining the amount "
-        "of capped benefits. Where the cap applies, the "
-        "reduction is taken from a capped benefit such as UC."
+        "Other genuinely UC-disregarded cash is not used "
+        "for the Benefit Cap earnings test."
     )
 
 
 # ============================================================
-# 22. HOUSING / LHA
+# HOUSING / LHA
 # ============================================================
 
 with st.expander(
     "Housing & LHA",
-    expanded=True,
+    expanded=True
 ):
 
     st.write(
-        f"Property being modelled: **"
-        f"{bedrooms} bedroom"
-        f"{'' if bedrooms == 1 else 's'}**"
+        f"Property being modelled: "
+        f"**{bedrooms} bedroom**"
     )
 
     st.write(
-        "Modelled LHA rate: "
+        f"Modelled LHA rate: "
         f"**{money(result['lha'])} / month**"
     )
 
     st.write(
-        "Monthly rent: "
+        f"Monthly rent: "
         f"**{money(rent)}**"
     )
 
     st.write(
-        "Rent above modelled LHA: "
+        f"Rent above modelled LHA: "
         f"**{money(result['rent_above_lha'])}**"
     )
 
@@ -1453,164 +1246,198 @@ with st.expander(
         """
 **LHA bedroom entitlement — important disclaimer**
 
-The 1-bedroom / 2-bedroom selector represents the size
-of property being rented.
+The 1-bedroom / 2-bedroom selector represents the
+**size of property being rented**.
 
-For this post-birth scenario, a lone parent with one child
-will generally have a 2-bedroom LHA bedroom entitlement:
-one bedroom for the parent and one for the child.
+For this post-birth scenario, a single mother with one baby
+will generally have a **2-bedroom LHA bedroom entitlement**:
+one bedroom for herself and one for the child, subject to
+the detailed statutory rules.
 
-The 1-bedroom option is retained as a financial comparison
-for a one-bedroom property. It does not mean that the claimant
-is necessarily restricted to the one-bedroom LHA category.
+The 1-bedroom option is therefore a comparison scenario
+showing the financial effect of renting a one-bedroom property.
 
-The actual LHA rate depends on the relevant Broad Rental
-Market Area and postcode.
+The monetary LHA rate depends on the relevant Broad Rental
+Market Area (BRMA), so the Central London figures used here
+are scenario assumptions and should ultimately be checked
+against the property's postcode.
 """
     )
 
 
 # ============================================================
-# 23. CHILD MAINTENANCE
+# CMS
 # ============================================================
 
 with st.expander(
     "Child Maintenance / support",
-    expanded=False,
+    expanded=False
 ):
 
     cms = result["cms"]
 
     st.write(
-        "His gross annual income: "
+        f"His gross annual income: "
         f"**{money(father_income)}**"
     )
 
     st.write(
-        "CMS weekly income: "
+        f"CMS weekly income: "
         f"**{money2(cms['weekly_income'])}**"
     )
 
     st.write(
-        "CMS calculation band: "
+        f"CMS calculation band: "
         f"**{cms['rate']}**"
     )
 
     st.write(
-        "Indicative CMS: "
+        f"Indicative CMS: "
         f"**{money(cms['monthly_cms'])} / month**"
     )
 
     st.write(
-        "Minimum support modelled: "
+        f"Minimum support modelled: "
         f"**{money(MINIMUM_SUPPORT)} / month**"
     )
 
     st.write(
-        "Support included in household income: "
+        f"Support included in household income: "
         f"**{money(result['support'])} / month**"
+    )
+
+    st.caption(
+        "CMS is modelled indicatively. Actual CMS calculations "
+        "can take account of additional circumstances and "
+        "adjustments not represented here."
     )
 
 
 # ============================================================
-# 24. MIF
+# SELF-EMPLOYMENT
+#
+# NO MIF CALCULATION HERE.
 # ============================================================
 
-if employment_type == "self-employed":
+if employment_type == "Self-employed":
 
     with st.expander(
-        "Minimum Income Floor",
-        expanded=False,
+        "Self-employment",
+        expanded=False
     ):
 
-        mif = calculate_mif(
-            mif_hours
+        st.info(
+            "The model does not apply a Minimum Income Floor. "
+            "Actual self-employed income is used in the model."
         )
 
-        if result["mif_applies"]:
+        st.write(
+            f"Monthly turnover input: "
+            f"**{money(mother_income)}**"
+        )
 
-            st.warning(
-                "The model is applying the Minimum Income Floor."
+        st.write(
+            f"Monthly business expenses: "
+            f"**{money(business_expenses)}**"
+        )
+
+        st.write(
+            f"Monthly profit: "
+            f"**{money(work['monthly_profit'])}**"
+        )
+
+        if startup_period:
+
+            st.write(
+                "Self-employed start-up period selected: "
+                "**Yes**"
             )
 
         else:
 
-            st.info(
-                "The model is not applying the Minimum Income Floor."
+            st.write(
+                "Self-employed start-up period selected: "
+                "**No**"
             )
 
-        st.write(
-            "MIF expected hours: "
-            f"**{mif_hours} hours/week**"
-        )
+        if gainfully_self_employed:
 
-        st.write(
-            "Gross monthly equivalent: "
-            f"**{money(mif['gross_monthly'])}**"
-        )
+            st.write(
+                "Gainfully self-employed selected: "
+                "**Yes**"
+            )
 
-        st.write(
-            "Approximate net monthly equivalent: "
-            f"**{money(mif['net_monthly'])}**"
+        else:
+
+            st.write(
+                "Gainfully self-employed selected: "
+                "**No**"
+            )
+
+        st.caption(
+            "These self-employment status inputs are retained "
+            "for scenario information only. They do not activate "
+            "a Minimum Income Floor in this model."
         )
 
 
 # ============================================================
-# 25. HOUSEHOLD COSTS
+# HOUSEHOLD COSTS
 # ============================================================
 
 with st.expander(
     "Monthly household costs",
-    expanded=False,
+    expanded=False
 ):
 
     st.write(
-        f"Council tax: **{money(council_tax)}**"
+        f"Council tax: "
+        f"**{money(council_tax)}**"
     )
 
     st.write(
-        f"Utilities: **{money(utilities)}**"
+        f"Utilities: "
+        f"**{money(utilities)}**"
     )
 
     st.write(
-        f"Food: **{money(food)}**"
+        f"Food: "
+        f"**{money(food)}**"
     )
 
     st.write(
-        f"Baby costs: **{money(baby_costs)}**"
+        f"Baby costs: "
+        f"**{money(baby_costs)}**"
     )
 
     st.write(
-        f"Transport: **{money(transport)}**"
+        f"Transport: "
+        f"**{money(transport)}**"
     )
 
     st.write(
-        "Other genuinely UC-disregarded cash: "
-        f"**+{money(other_disregarded_cash)}**"
+        f"Other UC-disregarded cash: "
+        f"**+{money(other_disregarded_cash)} income**"
     )
 
     st.write(
-        "Total household costs: "
+        f"Total household costs: "
         f"**{money(result['household_costs'])}**"
     )
 
 
 # ============================================================
-# 26. GRAPH
-#
-# Fixed comparison lines:
-#   £0 other disregarded cash
-#
-# Selected scenario line:
-#   uses the currently selected other disregarded cash.
-#
-# Therefore:
-# - changing other cash DOES move the selected scenario line
-# - it DOES NOT move the fixed comparison lines
+# GRAPH
 # ============================================================
 
 st.subheader(
     "Disposable income vs rent"
+)
+
+st.caption(
+    "The selected-scenario line uses your current selected "
+    "income, savings, household costs and UC-disregarded cash. "
+    "The comparison lines hold UC-disregarded cash at £0."
 )
 
 earnings_levels = [
@@ -1624,15 +1451,18 @@ earnings_levels = [
 rents = np.linspace(
     800,
     3000,
-    180,
+    180
 )
 
 fig, ax = plt.subplots(
     figsize=(11, 5.5)
 )
 
+
 # ------------------------------------------------------------
 # Fixed comparison lines
+#
+# Other-disregarded cash is deliberately £0 for these lines.
 # ------------------------------------------------------------
 
 for earnings in earnings_levels:
@@ -1643,7 +1473,11 @@ for earnings in earnings_levels:
 
         test_result = calculate_household(
             mother_income=earnings,
-            employment_type=employment_type.lower(),
+            employment_type=(
+                employment_type
+                .lower()
+                .replace("-", "_")
+            ),
             business_expenses=business_expenses,
             startup_period=startup_period,
             gainfully_self_employed=gainfully_self_employed,
@@ -1652,8 +1486,8 @@ for earnings in earnings_levels:
             savings=savings,
 
             # IMPORTANT:
-            # comparison lines always use £0
-            other_disregarded_cash=0.0,
+            # Comparison lines deliberately use £0.
+            other_disregarded_cash=0,
 
             father_income=father_income,
             shared_care_nights=shared_care_nights,
@@ -1662,8 +1496,6 @@ for earnings in earnings_levels:
             food=food,
             baby_costs=baby_costs,
             transport=transport,
-            mif_applies=mif_applies,
-            mif_hours=mif_hours,
         )
 
         disposable_values.append(
@@ -1675,7 +1507,7 @@ for earnings in earnings_levels:
         disposable_values,
         linewidth=1.8,
         label=(
-            f"Comparison — her income "
+            f"Her income input "
             f"£{earnings:,.0f}"
         ),
     )
@@ -1684,16 +1516,21 @@ for earnings in earnings_levels:
 # ------------------------------------------------------------
 # Selected scenario line
 #
-# THIS includes the selected other cash.
+# This line DOES include the selected
+# Other genuinely UC-disregarded cash.
 # ------------------------------------------------------------
 
-selected_values = []
+selected_disposable_values = []
 
 for rent_test in rents:
 
     selected_result = calculate_household(
         mother_income=mother_income,
-        employment_type=employment_type.lower(),
+        employment_type=(
+            employment_type
+            .lower()
+            .replace("-", "_")
+        ),
         business_expenses=business_expenses,
         startup_period=startup_period,
         gainfully_self_employed=gainfully_self_employed,
@@ -1702,7 +1539,7 @@ for rent_test in rents:
         savings=savings,
 
         # IMPORTANT:
-        # selected scenario uses selected cash
+        # Selected scenario uses the actual selected amount.
         other_disregarded_cash=other_disregarded_cash,
 
         father_income=father_income,
@@ -1712,24 +1549,22 @@ for rent_test in rents:
         food=food,
         baby_costs=baby_costs,
         transport=transport,
-        mif_applies=mif_applies,
-        mif_hours=mif_hours,
     )
 
-    selected_values.append(
+    selected_disposable_values.append(
         selected_result["disposable"]
     )
 
+
 ax.plot(
     rents,
-    selected_values,
-    linewidth=3.5,
+    selected_disposable_values,
+    linewidth=3,
     linestyle="-",
     label=(
         "Selected scenario "
-        f"(income £{mother_income:,.0f}"
-        f", other cash "
-        f"£{other_disregarded_cash:,.0f})"
+        f"(income £{mother_income:,.0f}, "
+        f"other cash £{other_disregarded_cash:,.0f})"
     ),
 )
 
@@ -1751,7 +1586,7 @@ ax.axvline(
 ax.axhline(
     0,
     linestyle=":",
-    linewidth=1,
+    linewidth=1
 )
 
 ax.set_xlabel(
@@ -1762,33 +1597,20 @@ ax.set_ylabel(
     "Money left after expenses (£)"
 )
 
-ax.set_title(
-    "Disposable income vs monthly rent"
-)
-
 ax.grid(
     alpha=0.25
 )
 
-ax.legend(
-    fontsize=8
-)
+ax.legend()
 
 st.pyplot(
     fig,
-    use_container_width=True,
-)
-
-st.caption(
-    "The comparison lines assume £0 of other genuinely "
-    "UC-disregarded cash. The selected-scenario line uses "
-    "the amount entered above, so changing that amount "
-    "moves the selected line."
+    use_container_width=True
 )
 
 
 # ============================================================
-# 27. INFORMATION
+# INFORMATION
 # ============================================================
 
 st.subheader(
@@ -1797,38 +1619,62 @@ st.subheader(
 
 with st.expander(
     "Rules and assumptions",
-    expanded=False,
+    expanded=False
 ):
 
     st.markdown(
         f"""
 ### Model scope
 
-This is a **post-birth model only**.
+This model is **post-birth only**.
 
-There is no pregnancy / pre-birth scenario in this version.
+There is no pregnancy / before-birth scenario and no age
+selector for either the mother or child.
 
-The model assumes a lone parent with one child and does not
-use the mother's age or the child's age as general scenario
-inputs.
+The model assumes a single mother responsible for one child.
+
+---
 
 ### Income Tax — 2026/27
 
-- Personal Allowance: **£{PERSONAL_ALLOWANCE:,.0f}**
+- Personal Allowance: **£12,570**
 - Basic rate: **20%**
-- Basic-rate band: **£{BASIC_RATE_BAND:,.0f}**
+- Basic-rate band: **£37,700**
+- Higher-rate threshold: **£50,270**
 - Higher rate: **40%**
-- Additional-rate threshold: **£{ADDITIONAL_RATE_THRESHOLD:,.0f}**
+- Additional-rate threshold: **£125,140**
 - Additional rate: **45%**
 
+The model applies the standard Income Tax calculation to
+employment income or self-employed profit.
+
+---
+
 ### Employee National Insurance
+
+The model uses:
 
 - **8%** between £12,570 and £50,270
 - **2%** above £50,270
 
+---
+
+### Self-employed National Insurance
+
+The model uses Class 4 National Insurance:
+
+- **6%** between £12,570 and £50,270
+- **2%** above £50,270
+
+The model does not separately calculate Class 2 NI.
+
+---
+
 ### Universal Credit
 
-- Single claimant aged 25+: **£{UC_STANDARD_ALLOWANCE_25_PLUS:,.2f}/month**
+The model uses:
+
+- Single claimant standard allowance: **£{UC_STANDARD_ALLOWANCE:,.2f}/month**
 - Child element: **£{UC_CHILD_ELEMENT:,.2f}/month**
 - Work allowance with housing costs:
   **£{UC_WORK_ALLOWANCE_HOUSING:,.0f}/month**
@@ -1836,32 +1682,61 @@ inputs.
   **£{UC_WORK_ALLOWANCE_NO_HOUSING:,.0f}/month**
 - Earnings taper: **55%**
 
-### Savings and Universal Credit
+Because this is a post-birth scenario, the claimant is treated
+as responsible for the child and therefore receives the relevant
+work allowance.
 
-- £6,000 or less: no capital tariff
-- £6,000–£16,000: £4.35 per £250 or part thereof
-- Above £16,000: normally no Universal Credit
+---
+
+### UC savings / capital
+
+The model uses:
+
+- **£6,000 or less:** no capital tariff
+- **Above £6,000 to £16,000:** £4.35 per £250 or part thereof
+- **Above £16,000:** model assumes no Universal Credit
+
+---
 
 ### Benefit Cap — Greater London
 
-- Lone parent with children:
+The model uses:
+
+- Greater London cap for a lone parent with a child:
   **£{BENEFIT_CAP_GREATER_LONDON:,.2f}/month**
 - Earnings exemption threshold used by this model:
   **£{BENEFIT_CAP_EARNINGS_THRESHOLD:,.0f}/month**
 
+The model applies the cap to the benefits before the cap,
+with the reduction taken from Universal Credit.
+
+Child Benefit is included in the benefits counted towards
+the cap.
+
+---
+
 ### Child Benefit
 
-- Only / eldest child:
-  **£{CHILD_BENEFIT_WEEKLY:.2f}/week**
-  in this model.
-- High Income Child Benefit Charge starts at:
-  **£{CHILD_BENEFIT_HIC_START:,.0f}**
-- Full charge at:
-  **£{CHILD_BENEFIT_HIC_FULL:,.0f}**
+The model uses:
 
-### LHA
+- **£{CHILD_BENEFIT_WEEKLY:.2f}/week**
+- **£{CHILD_BENEFIT_ANNUAL:,.2f}/year**
 
-Central London scenario rates used:
+This is the 2026/27 rate for an eldest or only child.
+
+The model uses her employment gross income or self-employed
+profit as a simplified proxy for Adjusted Net Income when
+calculating the High Income Child Benefit Charge.
+
+In reality, Adjusted Net Income can differ from gross salary
+or self-employed profit because of factors such as pension
+contributions and other taxable income/reliefs.
+
+---
+
+### Housing / LHA
+
+The model currently uses the following scenario rates:
 
 - 1 bedroom:
   **£{LHA_1_BED_WEEKLY:.2f}/week**
@@ -1870,76 +1745,121 @@ Central London scenario rates used:
   **£{LHA_2_BED_WEEKLY:.2f}/week**
   ≈ **£{LHA_2_BED:,.0f}/month**
 
-For a lone parent with one child after birth, the model's
-main household scenario is generally the **2-bedroom LHA
-entitlement**. The 1-bedroom option is retained as a
-financial comparison.
+For a single mother with one baby, the model assumes the
+2-bedroom LHA category is the generally applicable
+post-birth bedroom entitlement.
 
-The actual LHA rate depends on the relevant BRMA and
-property postcode.
+The actual LHA rate depends on the relevant BRMA and postcode.
 
-### Self-employment and the Minimum Income Floor
+---
 
-The Minimum Income Floor is relevant specifically to
-Universal Credit claimants who are treated as gainfully
-self-employed and are subject to all work-related
-requirements.
+### Childcare and Universal Credit
 
-For a lead carer, the child's age can therefore matter:
+Universal Credit can reimburse up to **85% of eligible
+registered childcare costs** where the claimant meets the
+eligibility requirements.
 
-- **Youngest child under 1:** no work-related requirements;
-  MIF does not apply.
-- **Youngest child aged 1:** work-focused interview only;
-  MIF does not apply.
-- **Youngest child aged 2:** work preparation;
-  MIF does not apply.
-- **Youngest child aged 3–12:** all work-related requirements;
-  the expected working week is generally **30 hours**.
-- **Youngest child aged 13+:** all work-related requirements;
-  the expected working week is generally **35 hours**.
+For 2026/27, the maximum UC childcare amounts are:
 
-This app does not force a child-age input into the main
-scenario. Instead, the self-employment section lets the
-user explicitly model whether the MIF applies and whether
-the relevant expected-hours assumption is 30 or 35 hours.
+- **One child: £{UC_CHILDCARE_MAX_1_CHILD:,.2f}/month**
+- **Two or more children: £{UC_CHILDCARE_MAX_2_PLUS:,.2f}/month**
 
-The MIF also does not normally apply during the recognised
-self-employed start-up period.
+This app does **not currently include childcare as an input
+or add a childcare element to the UC calculation**.
+
+It is included here for information only.
+
+---
+
+### Minimum Income Floor — information only
+
+**The Minimum Income Floor is NOT implemented in this model.**
+
+It does not affect any calculation in this app.
+
+In general, the MIF can become relevant where a UC claimant is
+treated as **gainfully self-employed** and would otherwise be
+subject to **all work-related requirements**.
+
+For a responsible carer, the child's age can therefore matter
+to whether the claimant falls into the relevant work-related
+requirements category.
+
+Broadly:
+
+- **Child under 1:** no work-related requirements.
+- **Child aged 1:** work-focused interview requirements.
+- **Child aged 2:** work-focused interview / work-preparation
+  requirements.
+- **From age 3:** the responsible carer can be subject to
+  all work-related requirements, subject to the claimant's
+  individual circumstances.
+
+Where a claimant is gainfully self-employed and subject to
+all work-related requirements, the MIF can therefore become
+relevant.
+
+However, this app deliberately does **not** calculate or apply
+a MIF. The self-employed calculations here use actual
+self-employed income only.
+
+A start-up period can also affect whether the MIF applies.
+
+---
 
 ### Other genuinely UC-disregarded cash
 
-The "Other genuinely UC-disregarded cash" input is treated
-separately from employment/self-employment earnings.
+The amount entered here is treated as:
 
-It:
+- **additional household income**
+- **not taxable**
+- **not UC earnings**
+- **not included in the UC earnings taper**
+- **not used for the Benefit Cap earnings exemption test**
 
-- **is added to household income**
-- **increases disposable income**
-- **is not taxed in this model**
-- **does not increase the UC earnings figure**
-- **does not trigger the 55% UC earnings taper**
+It nevertheless increases the household's actual money
+available each month.
 
-On the graph, the fixed comparison lines use £0 for this
-input, while the selected-scenario line uses the amount
-currently selected.
+The graph therefore behaves differently for this input:
 
-### Child Maintenance
+- comparison lines use **£0** of this cash;
+- the **Selected scenario** line uses the amount currently
+  selected in the sidebar.
 
-CMS is shown as an indicative calculation based on the
-father's gross annual income and selected shared-care band.
+---
 
-The model uses **£{MINIMUM_SUPPORT:,.0f}/month** as its minimum
-support floor for the household scenario.
+### Child Maintenance / CMS
 
-### Important
+CMS is modelled indicatively from the father's gross annual
+income and shared-care nights.
 
-This is a planning model rather than an official DWP, HMRC
-or Child Maintenance Service calculation.
+The model does not attempt to reproduce every possible CMS
+adjustment, such as all pension, other-child and special
+circumstance adjustments.
 
-Actual entitlement can depend on the claimant's assessment
-period, exact earnings, pension contributions, capital,
-household circumstances, childcare arrangements, housing
-circumstances, local authority rules and information held
-by the relevant authority.
+The **£{MINIMUM_SUPPORT:,.0f}/month** minimum support figure is
+a modelling assumption in this app, not a statutory universal
+CMS minimum.
+
+---
+
+### Important limitations
+
+This remains a planning model rather than an official benefits
+calculator.
+
+Actual entitlement can depend on:
+
+- the UC assessment period;
+- exact earnings received in that period;
+- pension contributions;
+- self-employment accounting;
+- exact BRMA/postcode;
+- household circumstances;
+- benefit-cap exemptions;
+- CMS-specific adjustments;
+- council tax support;
+- childcare arrangements;
+- and information held by DWP/HMRC.
 """
     )
